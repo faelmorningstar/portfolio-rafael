@@ -7,8 +7,10 @@ import { clearEdgeBackground, createAngularMotion } from "../lib/portfolio-motio
 
 export const EFFECT_SETTINGS = {
   // Imagem aprovada preservada; null desativa a entrada e exibe a foto diretamente.
-  dragonSrc: "/dragon-approved.png" as string | null,
+  dragonSrc: "/dragao-abertura.webp" as string | null,
   introDuration: 3400,
+  introFrameDuration: 120,
+  introMaxDuration: 8000,
   humanDispersion: 9,
   dragonDispersion: 56,
   interactionRadius: 0.22,
@@ -121,6 +123,111 @@ export function HeroRings({ stageRef, enabled }: { stageRef: RefObject<HTMLDivEl
   return <AlchemyRings groupRef={groupRef} outerRef={outerRef} innerRef={innerRef} reflectionRef={reflectionRef} />;
 }
 
+export function HeroTorches({ enabled }: { enabled: boolean }) {
+  const layerRef = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  const [photoReady, setPhotoReady] = useState(false);
+  useEffect(() => {
+    const photo = layerRef.current?.parentElement?.querySelector<HTMLImageElement>(".portrait");
+    if (!photo) return;
+    // Inclui a foto já em cache e evita mostrar tochas antes de ela carregar.
+    const ready = () => setPhotoReady(photo.complete && photo.naturalWidth > 0);
+    ready(); photo.addEventListener("load", ready);
+    return () => photo.removeEventListener("load", ready);
+  }, []);
+  useEffect(() => {
+    const layer = layerRef.current, hero = layer?.closest<HTMLElement>(".hero");
+    if (!layer || !hero || !enabled || !photoReady) return;
+    // Sem mouse ou sem espaço lateral, não há ouvintes de ponteiro nem animação.
+    const media = matchMedia("(min-width: 800px) and (hover: hover) and (pointer: fine)");
+    let dispose: (() => void) | undefined;
+    const configure = () => {
+      dispose?.(); dispose = undefined;
+      if (reduced || !media.matches) return;
+      const torches = Array.from(layer.querySelectorAll<SVGSVGElement>(".pixel-torch"), svg => ({
+        svg, flame: svg.querySelector<SVGGElement>(".torch-flame"),
+        embers: Array.from(svg.querySelectorAll<SVGRectElement>(".torch-ember")),
+        tilt: 0, target: 0, burst: -1,
+      }));
+      let selected = -1, lastBurst = -Infinity;
+      let previousPointer: { x: number; time: number } | null = null;
+      layer.setAttribute("data-torch-motion", "true");
+      const driver = animationDriver(hero, (_, delta) => {
+        let moving = false;
+        for (const torch of torches) {
+          torch.tilt += (torch.target - torch.tilt) * (1 - Math.pow(.8, delta / 16.7));
+          if (Math.abs(torch.target - torch.tilt) < .01) torch.tilt = torch.target;
+          torch.flame?.setAttribute("transform", `rotate(${torch.tilt} 16 26)`);
+          if (torch.tilt !== torch.target) moving = true;
+          if (torch.burst < 0) continue;
+          torch.burst += delta;
+          torch.embers.forEach((ember, index) => {
+            const progress = (torch.burst - index * 80) / 600;
+            const visible = progress >= 0 && progress < 1;
+            ember.setAttribute("opacity", visible ? String(.75 * (1 - progress)) : "0");
+            // Três brasas quadradas, restritas à área da própria tocha.
+            if (visible) {
+              const drift = (index - 1) * 5 + torch.target * .4;
+              ember.setAttribute("x", String(15 + Math.round(drift * progress)));
+              ember.setAttribute("y", String(10 - Math.round(progress * 18)));
+            }
+          });
+          if (torch.burst >= 760) torch.burst = -1; else moving = true;
+        }
+        return moving;
+      });
+      const leave = () => { selected = -1; previousPointer = null; for (const torch of torches) torch.target = 0; driver.wake(); };
+      const move = (event: PointerEvent) => {
+        if (event.pointerType !== "mouse") { leave(); return; }
+        // A chama acompanha o deslocamento do cursor; o suporte permanece imóvel.
+        const movement = previousPointer ? (event.clientX - previousPointer.x) / Math.max(8, event.timeStamp - previousPointer.time) : 0;
+        previousPointer = { x: event.clientX, time: event.timeStamp };
+        let nearest = -1, distance = 110;
+        torches.forEach((torch, index) => {
+          const rect = torch.svg.getBoundingClientRect();
+          const proximity = Math.hypot(event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.width * 15 / 32);
+          torch.target = 0;
+          if (proximity < distance) { distance = proximity; nearest = index; }
+        });
+        if (nearest >= 0) {
+          const torch = torches[nearest];
+          torch.target = Math.max(-8, Math.min(8, movement * 6));
+          if (nearest !== selected && event.timeStamp - lastBurst > 800) { torch.burst = 0; lastBurst = event.timeStamp; }
+        }
+        selected = nearest;
+        driver.wake();
+      };
+      const visibility = () => { if (document.hidden) leave(); };
+      const observer = new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) leave(); });
+      observer.observe(hero);
+      hero.addEventListener("pointermove", move, { passive: true }); hero.addEventListener("pointerleave", leave);
+      window.addEventListener("blur", leave); document.addEventListener("visibilitychange", visibility);
+      dispose = () => {
+        driver.dispose(); observer.disconnect(); layer.removeAttribute("data-torch-motion");
+        hero.removeEventListener("pointermove", move); hero.removeEventListener("pointerleave", leave);
+        window.removeEventListener("blur", leave); document.removeEventListener("visibilitychange", visibility);
+        for (const torch of torches) { torch.flame?.removeAttribute("transform"); for (const ember of torch.embers) ember.setAttribute("opacity", "0"); }
+      };
+    };
+    configure(); media.addEventListener("change", configure);
+    return () => { dispose?.(); media.removeEventListener("change", configure); };
+  }, [enabled, reduced, photoReady]);
+  return <div ref={layerRef} className="hero-torches" hidden={!enabled || !photoReady} aria-hidden="true">
+    {["left", "right"].map(side => <svg key={side} className={`pixel-torch pixel-torch-${side}`} viewBox="0 0 32 72" focusable="false" shapeRendering="crispEdges">
+      {/* O suporte permanece imóvel; só a chama recebe a inclinação. */}
+      {/* A boca no pixel (435,285) da arte fica no pivô (16,26); a ponta termina em y=66. */}
+      <g className="torch-body" transform={`translate(16 26) scale(${(66 - 26) / (1652 - 285)}) translate(-435 -285)`}>
+        <image href="/tocha-alquimica.webp" width="869" height="1810" preserveAspectRatio="xMidYMid meet" />
+      </g>
+      <g className="torch-flame">
+        {/* Três camadas de blocos sólidos: borda/base vermelha, corpo laranja e núcleo amarelo. */}
+        <g className="torch-flicker"><path d="M14 4 H18 V10 H22 V16 H24 V24 H20 V28 H12 V26 H8 V18 H10 V12 H14 Z" fill="#8f291c" /><path d="M14 8 H16 V12 H20 V18 H22 V24 H18 V26 H12 V24 H10 V18 H12 V14 H14 Z" fill="#e97924" /><path d="M14 16 H18 V20 H20 V24 H18 V26 H14 V24 H12 V20 H14 Z" fill="#ffd05a" /></g>
+      </g>
+      {[0, 1, 2].map(index => <rect className="torch-ember" key={index} x="15" y="10" width="1" height="1" fill={index % 2 ? "#ffd05a" : "#e97924"} opacity="0" />)}
+    </svg>)}
+  </div>;
+}
+
 export function AnimatedEyeCursor() {
   const cursor = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
@@ -163,92 +270,141 @@ export function CodeRain({ active }: { active: boolean }) {
   )}</div>;
 }
 
+type IntroEndReason = "complete" | "skip" | "asset-error" | "render-error" | "timeout";
+
+export function startIntroSequence({ canvas, source, duration, frameDuration, maxDuration, onStart, onFinish }: {
+  canvas: HTMLCanvasElement; source: string; duration: number; frameDuration: number; maxDuration: number;
+  onStart: () => void; onFinish: (reason: IntroEndReason) => void;
+}) {
+  let disposed = false, finished = false;
+  let driver: ReturnType<typeof animationDriver> | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = performance.now() + maxDuration;
+  const cleanup = () => { clearTimeout(timeout); driver?.dispose(); driver = undefined; document.removeEventListener("visibilitychange", checkDeadline); };
+  const finish = (reason: IntroEndReason) => { if (disposed || finished) return; finished = true; cleanup(); onFinish(reason); };
+  const checkDeadline = () => { if (performance.now() >= deadline) finish("timeout"); };
+  const handle = { skip: () => finish("skip"), dispose() { disposed = true; cleanup(); } };
+  // Este relógio independe de decode(), do observador e dos quadros de animação.
+  timeout = setTimeout(() => finish("timeout"), maxDuration);
+  document.addEventListener("visibilitychange", checkDeadline);
+  let context: CanvasRenderingContext2D | null;
+  try { context = canvas.getContext("2d"); } catch { finish("render-error"); return handle; }
+  const ctx = context;
+  if (!ctx) { finish("render-error"); return handle; }
+  const dragon = new Image(), photo = new Image();
+  dragon.src = source; photo.src = "/rafael.png";
+  let loading: Promise<unknown>;
+  try { loading = Promise.all([dragon.decode(), photo.decode()]); } catch { finish("asset-error"); return handle; }
+  loading.then(() => {
+    if (disposed || finished) return;
+    checkDeadline(); if (finished) return;
+    try {
+      const mobile = matchMedia("(max-width: 650px)").matches, size = mobile ? 600 : 900;
+      canvas.width = size; canvas.height = size;
+      const frameWidth = dragon.naturalWidth / 2, frameHeight = dragon.naturalHeight / 2;
+      if (frameWidth <= 0 || frameHeight <= 0) { finish("asset-error"); return; }
+      const scale = Math.min(size / frameWidth, size / frameHeight) * .9;
+      const width = frameWidth * scale, height = frameHeight * scale;
+      const x = (size - width) / 2, y = (size - height) / 2;
+      const paintFrame = (target: CanvasRenderingContext2D, index: number) => {
+        // O preto preenche o círculo inteiro, independentemente da escala do dragão.
+        target.fillStyle = "#000"; target.fillRect(0, 0, size, size);
+        target.drawImage(dragon, (index % 2) * frameWidth, Math.floor(index / 2) * frameHeight, frameWidth, frameHeight, x, y, width, height);
+      };
+      const base = document.createElement("canvas"), photoBase = document.createElement("canvas");
+      base.width = photoBase.width = size; base.height = photoBase.height = size;
+      const baseCtx = base.getContext("2d"), photoCtx = photoBase.getContext("2d");
+      if (!baseCtx || !photoCtx) { finish("render-error"); return; }
+      paintFrame(baseCtx, 3); photoCtx.drawImage(photo, 0, 0, size, size);
+      // As leituras de pixels são feitas uma vez; o loop usa apenas posições prontas.
+      const data = baseCtx.getImageData(0, 0, size, size).data;
+      const photoPixels = photoCtx.getImageData(0, 0, size, size).data;
+      const candidates: { x: number; y: number; seed: number }[] = [], destinations: { x: number; y: number }[] = [];
+      const step = mobile ? 14 : 12;
+      for (let row = 0; row < size; row += step) for (let column = 0; column < size; column += step) {
+        const i = (row * size + column) * 4;
+        if (data[i] + data[i + 1] + data[i + 2] > 150) candidates.push({ x: column, y: row, seed: ((column * 13 + row * 7) % 101) / 101 });
+        if (photoPixels[i] + photoPixels[i + 1] + photoPixels[i + 2] > 180) destinations.push({ x: column, y: row });
+      }
+      const stride = Math.max(1, Math.ceil(candidates.length / (mobile ? 250 : 500)));
+      const particles = candidates.filter((_, index) => index % stride === 0);
+      const tileSize = Math.ceil(size / 40), tiles: { x: number; y: number; threshold: number }[] = [];
+      for (let row = 0; row < size; row += tileSize) for (let column = 0; column < size; column += tileSize) {
+        tiles.push({ x: column, y: row, threshold: ((column / tileSize * 17 + row / tileSize * 11) % 103) / 103 });
+      }
+      const drawMask = (image: HTMLCanvasElement, progress: number, remaining: boolean) => {
+        ctx.save(); ctx.beginPath();
+        for (const tile of tiles) if (remaining ? tile.threshold >= progress : tile.threshold < progress) ctx.rect(tile.x, tile.y, tileSize, tileSize);
+        // Uma composição por camada substitui milhares de drawImage por quadro.
+        ctx.clip(); ctx.drawImage(image, 0, 0, size, size); ctx.restore();
+      };
+      paintFrame(ctx, 0);
+      let currentFrame = 0;
+      const started = performance.now(), dissolveStart = Math.max(frameDuration * 4, duration * .2);
+      onStart();
+      driver = animationDriver(canvas, time => {
+        if (disposed || finished) return false;
+        try {
+          checkDeadline(); if (finished) return false;
+          // Tempo real: uma queda de FPS não estende indefinidamente a entrada.
+          const elapsed = Math.max(0, time - started), progress = elapsed / duration;
+          if (elapsed >= duration) { finish("complete"); return false; }
+          if (elapsed < dissolveStart) {
+            const index = Math.min(3, Math.floor(elapsed / frameDuration));
+            if (index !== currentFrame) { paintFrame(ctx, index); currentFrame = index; }
+            return true;
+          }
+          ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
+          const dissolve = Math.max(0, Math.min(1, (elapsed - dissolveStart) / Math.max(1, duration * .54 - dissolveStart)));
+          if (dissolve < 1) drawMask(base, dissolve, true);
+          const formation = Math.max(0, Math.min(1, (progress - .6) / .4));
+          if (formation > 0) drawMask(photoBase, formation, false);
+          ctx.font = "11px ui-monospace,monospace"; ctx.fillStyle = "#e5e8ee";
+          particles.forEach((particle, index) => {
+            if (particle.seed > dissolve || particle.seed < formation) return;
+            const flight = Math.sin(Math.min(1, (progress - .2) / .8) * Math.PI);
+            const destination = destinations[(index * 37) % destinations.length] ?? particle;
+            const gather = Math.max(0, Math.min(1, (progress - .46) / .36)), drift = flight * (1 - gather);
+            const px = particle.x * (1 - gather) + destination.x * gather + Math.sin(particle.seed * 60) * 90 * drift;
+            const py = particle.y * (1 - gather) + destination.y * gather + Math.cos(particle.seed * 39) * 150 * drift;
+            ctx.fillText(particle.seed > .5 ? "0" : "1", px, py);
+          });
+          return true;
+        } catch { finish("render-error"); return false; }
+      });
+    } catch { finish("render-error"); }
+  }).catch(() => finish("asset-error"));
+  return handle;
+}
+
 export function IntroPortrait({ onPlayingChange, onFinishedChange }: { onPlayingChange: (playing: boolean) => void; onFinishedChange: (finished: boolean) => void }) {
   const reduced = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [playing, setPlaying] = useState(false);
+  const controllerRef = useRef<ReturnType<typeof startIntroSequence> | null>(null);
+  const [finished, setFinished] = useState(false);
   const [skipped, setSkipped] = useState(false);
+  const showIntro = !finished && !skipped && Boolean(EFFECT_SETTINGS.dragonSrc);
   useEffect(() => {
-    const canvas = canvasRef.current, ctx = canvas?.getContext("2d");
-    const source = EFFECT_SETTINGS.dragonSrc;
-    // Sem o asset aprovado, a foto final fica disponível; nenhum dragão substituto é criado.
-    // Aguarda a preferência real na hidratação; não habilita os anéis antes da entrada.
+    // Aguarda a preferência real na hidratação; o CSS já mostra o preto ou a foto.
     if (reduced !== matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (!canvas || !ctx || !source || reduced || skipped) { onPlayingChange(false); onFinishedChange(true); return; }
+    const revealPhoto = () => { setFinished(true); onPlayingChange(false); onFinishedChange(true); };
+    const canvas = canvasRef.current, source = EFFECT_SETTINGS.dragonSrc;
+    if (!canvas || !source || reduced || skipped || finished) { revealPhoto(); return; }
     onFinishedChange(false);
-    let disposed = false, elapsed = 0;
-    const dragon = new Image(), photo = new Image();
-    let driver: ReturnType<typeof animationDriver> | undefined;
-    dragon.src = source; photo.src = "/rafael.png";
-    Promise.all([dragon.decode(), photo.decode()]).then(() => {
-      if (disposed) return;
-      const mobile = matchMedia("(max-width: 650px)").matches;
-      const size = mobile ? 600 : 900;
-      canvas.width = size; canvas.height = size;
-      const base = document.createElement("canvas"); base.width = size; base.height = size;
-      const baseCtx = base.getContext("2d"); if (!baseCtx) { onFinishedChange(true); return; }
-      // Margem permite mostrar asas, chifres e cauda por inteiro dentro do círculo.
-      const scale = Math.min(size / dragon.width, size / dragon.height) * .9;
-      baseCtx.drawImage(dragon, (size - dragon.width * scale) / 2, (size - dragon.height * scale) / 2, dragon.width * scale, dragon.height * scale);
-      // Os pixels são lidos somente na preparação da sequência.
-      const data = baseCtx.getImageData(0, 0, size, size).data;
-      const particles: { x: number; y: number; seed: number }[] = [];
-      const photoBase = document.createElement("canvas"); photoBase.width = size; photoBase.height = size;
-      const photoCtx = photoBase.getContext("2d"); if (!photoCtx) { onFinishedChange(true); return; }
-      photoCtx.drawImage(photo, 0, 0, size, size);
-      const photoPixels = photoCtx.getImageData(0, 0, size, size).data;
-      const destinations: { x: number; y: number }[] = [];
-      const step = mobile ? 14 : 12;
-      for (let y = 0; y < size; y += step) for (let x = 0; x < size; x += step) {
-        const i = (y * size + x) * 4;
-        if (data[i + 3] > 30 && data[i] + data[i + 1] + data[i + 2] > 150) particles.push({ x, y, seed: ((x * 13 + y * 7) % 101) / 101 });
-        if (photoPixels[i] + photoPixels[i + 1] + photoPixels[i + 2] > 180) destinations.push({ x, y });
-      }
-      ctx.drawImage(base, 0, 0);
-      setPlaying(true);
-      onPlayingChange(true);
-      driver = animationDriver(canvas, (_, delta) => {
-        elapsed += delta;
-        const progress = elapsed / EFFECT_SETTINGS.introDuration;
-        ctx.clearRect(0, 0, size, size);
-        ctx.fillStyle = "#07080a"; ctx.fillRect(0, 0, size, size);
-        const dissolve = Math.max(0, Math.min(1, (progress - .2) / .34));
-        // Máscara em faixas pequenas: o desenho se desfaz por regiões, sem crossfade integral.
-        if (progress < .2) ctx.drawImage(base, 0, 0);
-        else if (dissolve < 1) for (let y = 0; y < size; y += 10) for (let x = 0; x < size; x += 10) {
-          const threshold = ((x * 17 + y * 11) % 103) / 103;
-          if (threshold >= dissolve) ctx.drawImage(base, x, y, 10, 10, x, y, 10, 10);
-        }
-        const formation = Math.max(0, Math.min(1, (progress - .6) / .4));
-        if (formation > 0) {
-          ctx.save(); ctx.beginPath();
-          for (let y = 0; y < size; y += 10) for (let x = 0; x < size; x += 10) if (((x * 17 + y * 11) % 103) / 103 < formation) ctx.rect(x, y, 10, 10);
-          ctx.clip(); ctx.drawImage(photo, 0, 0, photo.width, photo.height, 0, 0, size, size); ctx.restore();
-        }
-        if (progress > .2 && progress < 1) {
-          ctx.font = "11px ui-monospace,monospace"; ctx.fillStyle = "#e5e8ee";
-          for (let index = 0; index < particles.length; index++) {
-            const p = particles[index];
-            if (p.seed > dissolve || p.seed < formation) continue;
-            const flight = Math.sin(Math.min(1, (progress - .2) / .8) * Math.PI);
-            const destination = destinations[(index * 37) % destinations.length] ?? p;
-            const gather = Math.max(0, Math.min(1, (progress - .46) / .36));
-            const drift = flight * (1 - gather);
-            const x = p.x * (1 - gather) + destination.x * gather + Math.sin(p.seed * 60) * 90 * drift;
-            const y = p.y * (1 - gather) + destination.y * gather + Math.cos(p.seed * 39) * 150 * drift;
-            ctx.fillText(p.seed > .5 ? "0" : "1", x, y);
-          }
-        }
-        if (progress >= 1) { setPlaying(false); onPlayingChange(false); onFinishedChange(true); return false; }
-        return true;
-      });
-    }).catch(() => { if (!disposed) { setPlaying(false); onPlayingChange(false); onFinishedChange(true); } });
-    return () => { disposed = true; driver?.dispose(); onPlayingChange(false); onFinishedChange(false); };
-  }, [reduced, skipped, onPlayingChange, onFinishedChange]);
+    const controller = startIntroSequence({ canvas, source, duration: EFFECT_SETTINGS.introDuration, frameDuration: EFFECT_SETTINGS.introFrameDuration, maxDuration: EFFECT_SETTINGS.introMaxDuration,
+      onStart: () => onPlayingChange(true), onFinish: revealPhoto });
+    controllerRef.current = controller;
+    return () => { controller.dispose(); if (controllerRef.current === controller) controllerRef.current = null; };
+  }, [reduced, skipped, finished, onPlayingChange, onFinishedChange]);
   return <><div className="identity-circle">
     <img className="portrait" src="/rafael.png" alt="Retrato de Rafael Amaral Silva" width="460" height="460" fetchPriority="high" />
-    <canvas className="intro-canvas" ref={canvasRef} hidden={!playing || reduced || skipped} aria-hidden="true" />
-  </div>{playing && !reduced && !skipped && <button className="skip-intro" onClick={() => { setSkipped(true); setPlaying(false); onPlayingChange(false); onFinishedChange(true); document.querySelector<HTMLAnchorElement>(".hero-actions a")?.focus({ preventScroll: true }); }}>Pular animação</button>}</>;
+    <div className="intro-cover" hidden={!showIntro} aria-hidden="true"><canvas className="intro-canvas" ref={canvasRef} /></div>
+  </div>{showIntro && <button type="button" className="skip-intro" onClick={() => {
+    if (controllerRef.current) controllerRef.current.skip();
+    else { setFinished(true); onPlayingChange(false); onFinishedChange(true); }
+    setSkipped(true);
+    document.querySelector<HTMLAnchorElement>(".hero-actions a")?.focus({ preventScroll: true });
+  }}>Pular animação</button>}</>;
 }
 
 export function MagicRings() {

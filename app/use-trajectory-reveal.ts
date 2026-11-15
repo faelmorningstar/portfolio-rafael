@@ -10,11 +10,13 @@ export function useTrajectoryReveal() {
     const reduced = matchMedia("(prefers-reduced-motion: reduce)"), mobile = matchMedia("(max-width: 900px)");
     const setup = () => {
       const elements = Array.from(section.querySelectorAll<HTMLElement>("[data-reveal]"));
+      const solve = section.querySelector<HTMLElement>(".trajectory-solve");
+      const isSolve = (element: HTMLElement) => element.dataset.reveal?.startsWith("solve-");
       if (reduced.matches) return () => {};
       const animations = new Map<HTMLElement, Animation>(), visible = new Map<Element, boolean>();
       const pending = new Set(elements.filter(element => element.dataset.revealComplete !== "true"));
       const sync = () => animations.forEach((animation, element) => {
-        if (document.hidden || !visible.get(element)) animation.pause(); else animation.play();
+        if (document.hidden || !visible.get(isSolve(element) && solve ? solve : element)) animation.pause(); else animation.play();
       });
       const start = (element: HTMLElement) => {
         if (!pending.delete(element)) return;
@@ -24,7 +26,7 @@ export function useTrajectoryReveal() {
           const animation = element.animate([
             { opacity: 0, transform: `translateY(24px)${ring ? " scale(.97)" : ""}` },
             { opacity: 1, transform: "translateY(0) scale(1)" },
-          ], { duration: 560, delay: mobile.matches ? 0 : Number(element.dataset.revealOrder) * 110, easing: "cubic-bezier(.2,.65,.3,1)", fill: "both" });
+          ], { duration: isSolve(element) ? 550 : 560, delay: isSolve(element) ? (element.dataset.reveal === "solve-copy" ? 140 : 0) : mobile.matches ? 0 : Number(element.dataset.revealOrder) * 110, easing: "cubic-bezier(.2,.65,.3,1)", fill: "both" });
           element.dataset.revealComplete = "true";
           animations.set(element, animation);
           animation.onfinish = () => { element.classList.remove("reveal-pending"); animations.delete(element); animation.cancel(); };
@@ -35,14 +37,16 @@ export function useTrajectoryReveal() {
       const observer = new IntersectionObserver(entries => {
         for (const entry of entries) visible.set(entry.target, entry.isIntersecting);
         if (!mobile.matches && !groupStarted && visible.get(section)) {
-          groupStarted = true; elements.forEach(start);
+          groupStarted = true; elements.filter(element => !isSolve(element)).forEach(start);
         }
-        if (mobile.matches) for (const entry of entries) if (entry.isIntersecting && entry.target !== section) start(entry.target as HTMLElement);
+        if (solve && visible.get(solve)) elements.filter(isSolve).forEach(start);
+        if (mobile.matches) for (const entry of entries) if (entry.isIntersecting && entry.target !== section && entry.target !== solve) start(entry.target as HTMLElement);
         sync();
       }, { threshold: .08, rootMargin: "0px 0px -4% 0px" });
       // Sem JS, redução de movimento ou suporte às APIs, o conteúdo fica visível.
       pending.forEach(element => element.classList.add("reveal-pending"));
-      observer.observe(section); elements.forEach(element => observer.observe(element));
+      observer.observe(section); if (solve) observer.observe(solve);
+      elements.filter(element => !isSolve(element)).forEach(element => observer.observe(element));
       document.addEventListener("visibilitychange", sync);
       return () => {
         observer.disconnect(); document.removeEventListener("visibilitychange", sync);

@@ -15,8 +15,9 @@ for (const mode of ['desktop', 'mobile', 'reduced', 'unsupported']) {
     }
   }
   if (mode === 'unsupported') Element.prototype.animate = undefined;
-  const elements = ['copy', 'rings', 'phrase', 'copy'].map((kind, order) => new Element(order, kind));
-  const section = { querySelectorAll: () => elements };
+  const elements = ['solve-title', 'solve-copy', 'rings', 'phrase', 'copy'].map((kind, index) => new Element(Math.max(0, index - 1), kind));
+  const solve = new Element(0, 'solve');
+  const section = { querySelectorAll: () => elements, querySelector: () => solve };
   const media = query => ({ matches: query.includes('reduced') ? mode === 'reduced' : mode === 'mobile', addEventListener() {}, removeEventListener() {} });
   class Observer { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() { this.disconnected = true; } }
   const document = { hidden: false, addEventListener: (name, callback) => events.set(name, callback), removeEventListener: name => events.delete(name) };
@@ -31,23 +32,27 @@ for (const mode of ['desktop', 'mobile', 'reduced', 'unsupported']) {
   const emit = entries => observer.callback(entries.map(([target, isIntersecting]) => ({ target, isIntersecting })));
   emit([[section, true]]);
   if (mode === 'desktop') {
-    assert.deepEqual(elements.map(element => element.animations[0].options.delay), [0, 110, 220, 330]);
-    assert.ok(elements.every(element => element.animations[0].paused));
-    emit(elements.map(element => [element, true]));
+    assert.ok(elements.slice(0, 2).every(element => !element.animations.length), 'Solve aguarda a entrada do próprio bloco');
+    assert.deepEqual(elements.slice(2).map(element => element.animations[0].options.delay), [110, 220, 330], 'Sequência dos anéis e de Coagula preservada');
+    assert.ok(elements.slice(2).every(element => element.animations[0].paused));
   } else {
     assert.ok(elements.every(element => !element.animations.length));
-    emit([[elements[0], true]]);
-    assert.equal(elements[0].animations.length, 1); assert.equal(elements[1].animations.length, 0);
-    emit(elements.slice(1).map(element => [element, true]));
-    assert.ok(elements.every(element => element.animations[0].options.delay === 0));
   }
-  assert.ok(elements.every(element => element.animations[0].options.duration === 560 && !element.animations[0].paused));
+  emit([[solve, true]]);
+  assert.deepEqual(elements.slice(0, 2).map(element => element.animations[0].options.delay), [0, 140]);
+  assert.ok(elements.slice(0, 2).every(element => element.animations[0].options.duration === 550 && !element.animations[0].paused));
+  assert.equal(elements[0].animations[0].keyframes[0].transform, 'translateY(24px)');
+  emit(elements.slice(2).map(element => [element, true]));
+  if (mode === 'mobile') assert.ok(elements.slice(2).every(element => element.animations[0].options.delay === 0));
+  assert.ok(elements.slice(2).every(element => element.animations[0].options.duration === 560 && !element.animations[0].paused));
   document.hidden = true; events.get('visibilitychange')(); assert.ok(elements.every(element => element.animations[0].paused));
   document.hidden = false; events.get('visibilitychange')(); assert.ok(elements.every(element => !element.animations[0].paused));
-  emit([[elements[3], false]]); assert.equal(elements[3].animations[0].paused, true);
+  emit([[elements[4], false]]); assert.equal(elements[4].animations[0].paused, true);
+  emit([[solve, false]]); assert.ok(elements.slice(0, 2).every(element => element.animations[0].paused));
+  emit([[solve, true]]);
   for (const element of elements) element.animations[0].onfinish();
   emit(elements.map(element => [element, true]));
   assert.ok(elements.every(element => element.animations.length === 1 && !element.classes.size), 'Revela apenas uma vez');
   cleanup(); assert.ok(observer.disconnected); assert.equal(events.size, 0);
 }
-console.log('PASSOU: sequência desktop, entrada individual mobile, pausa por visibilidade, revelação única, redução de movimento e alternativa sem APIs.');
+console.log('PASSOU: Solve entra pelo próprio bloco; título e parágrafo em sequência; Coagula preservada; pausa; revelação única; mobile; redução de movimento e alternativa sem APIs.');

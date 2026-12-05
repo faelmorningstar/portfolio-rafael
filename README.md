@@ -1,3 +1,19 @@
+# Portfólio · Rafael Amaral Silva
+
+## Versão atual (pasta `site/`)
+
+O site publicado agora é um site estático simples: **HTML, CSS e JavaScript puros**, sem etapa de build.
+
+- `site/index.html`: a página inteira (estilos e scripts comentados em português).
+- `site/videos/`: vídeos dos projetos (comprimidos, sem áudio) e as capas.
+- `vercel.json`: a Vercel serve a pasta `site/` direto (sem instalar nem compilar nada).
+
+Para ver no computador: abra `site/index.html` no navegador, ou rode `npx serve site`.
+
+A versão anterior (Vinext/React, pastas `app/`, `components/` etc.) continua no repositório como histórico, mas não é mais publicada.
+
+---
+
 # vinext-starter
 
 ## Portfólio — preparação para Vercel
